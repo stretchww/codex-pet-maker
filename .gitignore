@@ -1,0 +1,7 @@
+.DS_Store
+build/
+smoke/
+package/
+*.sample.txt
+*.xcuserstate
+DerivedData/
