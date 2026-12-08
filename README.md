@@ -58,6 +58,8 @@ binaries with `lipo`, and applies an ad-hoc signature.
 4. Export the generated app to `~/Applications` or `/Applications`.
 5. Launch the pet and use its menu bar item to test the animation.
 6. Optionally choose **Connect Codex** after moving the pet to its final path.
+7. Completely quit and reopen ChatGPT/Codex so its desktop backend reloads the
+   `notify` configuration.
 
 The generated pet stores its current absolute path in `~/.codex/config.toml`.
 If the app is moved later, connect it again from the new location. Use
