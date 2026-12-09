@@ -1,4 +1,14 @@
-# v1.0.0
+# v1.1.0
+
+Generated pets now display the actual Codex task output instead of only a fixed
+completion message. Markdown and XML-like wrappers are cleaned for the compact
+multi-line bubble, while the full original output remains available through
+the new **Copy latest output** menu action.
+
+The Codex connection confirmation now explicitly reminds users to completely
+quit and reopen ChatGPT/Codex after updating `notify`.
+
+## Also included from v1.0.0
 
 Initial release of Codex Pet Maker.
 

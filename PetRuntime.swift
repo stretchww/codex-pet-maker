@@ -223,9 +223,9 @@ private final class CompletionWatcher {
     private let eventURL: URL
     private var lastModificationDate: Date?
     private var timer: Timer?
-    private let onCompletion: () -> Void
+    private let onCompletion: (String) -> Void
 
-    init(eventURL: URL, onCompletion: @escaping () -> Void) {
+    init(eventURL: URL, onCompletion: @escaping (String) -> Void) {
         self.eventURL = eventURL
         self.onCompletion = onCompletion
     }
@@ -251,7 +251,7 @@ private final class CompletionWatcher {
             let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
             object["type"] as? String == "agent-turn-complete"
         else { return }
-        onCompletion()
+        onCompletion(object["last-assistant-message"] as? String ?? "")
     }
 }
 
@@ -263,7 +263,10 @@ private final class PetView: NSView {
     private var timer: Timer?
     private var dragStart: NSPoint?
     private var windowStart: NSPoint?
+    private var latestOutput = ""
+    private var bubbleText: String
     var onTest: (() -> Void)?
+    var onCopyOutput: (() -> Void)?
     var onQuit: (() -> Void)?
 
     override var isOpaque: Bool { false }
@@ -271,6 +274,7 @@ private final class PetView: NSView {
     init(frame: NSRect, image: NSImage, configuration: PetConfiguration) {
         self.petImage = image
         self.configuration = configuration
+        self.bubbleText = configuration.completionMessage
         super.init(frame: frame)
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
@@ -281,11 +285,33 @@ private final class PetView: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func celebrate() {
+    func celebrate(output: String = "") {
+        if !output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            latestOutput = output
+            bubbleText = Self.summary(from: output)
+        } else if latestOutput.isEmpty {
+            bubbleText = configuration.completionMessage
+        }
         state = .celebrating(until: Date().addingTimeInterval(10))
         tick = 0
         NSSound(named: "Glass")?.play()
         needsDisplay = true
+    }
+
+    private static func summary(from output: String) -> String {
+        var text = output
+        text = text.replacingOccurrences(
+            of: #"\[([^\]]+)\]\([^\)]+\)"#,
+            with: "$1",
+            options: .regularExpression
+        )
+        text = text.replacingOccurrences(of: #"<[^>]+>"#, with: " ", options: .regularExpression)
+        text = text.replacingOccurrences(of: #"[`*_#>|~-]+"#, with: " ", options: .regularExpression)
+        text = text.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return "Codex 任务完成" }
+        let limit = 96
+        return text.count > limit ? String(text.prefix(limit)) + "…" : text
     }
 
     private func advance() {
@@ -335,7 +361,7 @@ private final class PetView: NSView {
     }
 
     private func drawBubble() {
-        let rect = NSRect(x: 14, y: bounds.height - 48, width: bounds.width - 28, height: 34)
+        let rect = NSRect(x: 10, y: bounds.height - 78, width: bounds.width - 20, height: 64)
         let path = NSBezierPath(roundedRect: rect, xRadius: 12, yRadius: 12)
         NSColor(calibratedWhite: 0.08, alpha: 0.68).setFill()
         path.fill()
@@ -344,14 +370,18 @@ private final class PetView: NSView {
         path.stroke()
 
         let paragraph = NSMutableParagraphStyle()
-        paragraph.alignment = .center
-        NSString(string: configuration.completionMessage).draw(
-            in: NSRect(x: 20, y: bounds.height - 39, width: bounds.width - 40, height: 18),
-            withAttributes: [
-                .font: NSFont.systemFont(ofSize: 12, weight: .semibold),
+        paragraph.alignment = .left
+        paragraph.lineBreakMode = .byWordWrapping
+        paragraph.lineSpacing = 2
+        NSString(string: bubbleText).draw(
+            with: NSRect(x: rect.minX + 12, y: rect.minY + 10, width: rect.width - 24, height: rect.height - 20),
+            options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+            attributes: [
+                .font: NSFont.systemFont(ofSize: 11.5, weight: .medium),
                 .foregroundColor: NSColor.white.withAlphaComponent(0.96),
                 .paragraphStyle: paragraph,
-            ]
+            ],
+            context: nil
         )
     }
 
@@ -398,6 +428,10 @@ private final class PetView: NSView {
         let test = NSMenuItem(title: "测试完成动画", action: #selector(testAnimation), keyEquivalent: "")
         test.target = self
         menu.addItem(test)
+        let copy = NSMenuItem(title: "复制最近产出", action: #selector(copyOutput), keyEquivalent: "")
+        copy.target = self
+        copy.isEnabled = !latestOutput.isEmpty
+        menu.addItem(copy)
         menu.addItem(.separator())
         let quit = NSMenuItem(title: "退出桌宠", action: #selector(quitApp), keyEquivalent: "q")
         quit.target = self
@@ -406,6 +440,7 @@ private final class PetView: NSView {
     }
 
     @objc private func testAnimation() { onTest?() }
+    @objc private func copyOutput() { onCopyOutput?() }
     @objc private func quitApp() { onQuit?() }
 }
 
@@ -417,6 +452,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     private var petView: PetView!
     private var watcher: CompletionWatcher!
     private var statusItem: NSStatusItem!
+    private var latestOutput = ""
 
     init(environment: RuntimeEnvironment, configuration: PetConfiguration, image: NSImage) {
         self.environment = environment
@@ -428,8 +464,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)
         createWindow()
         createStatusItem()
-        watcher = CompletionWatcher(eventURL: environment.eventURL) { [weak self] in
-            DispatchQueue.main.async { self?.celebrate() }
+        watcher = CompletionWatcher(eventURL: environment.eventURL) { [weak self] output in
+            DispatchQueue.main.async { self?.celebrate(output: output) }
         }
         watcher.start()
     }
@@ -437,7 +473,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     private func createWindow() {
         let ratio = image.size.height > 0 ? image.size.width / image.size.height : 0.75
         let petHeight = CGFloat(configuration.displayWidth) / max(ratio, 0.2)
-        let size = NSSize(width: max(210, CGFloat(configuration.displayWidth) + 80), height: max(210, petHeight + 82))
+        let size = NSSize(width: max(260, CGFloat(configuration.displayWidth) + 100), height: max(250, petHeight + 120))
         let savedOrigin = UserDefaults.standard.string(forKey: "petWindowFrame").map(NSRectFromString)?.origin
         let fallback: NSPoint = {
             guard let screen = NSScreen.main else { return NSPoint(x: 60, y: 60) }
@@ -457,6 +493,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         petView = PetView(frame: NSRect(origin: .zero, size: size), image: image, configuration: configuration)
         petView.onTest = { [weak self] in self?.celebrate() }
+        petView.onCopyOutput = { [weak self] in self?.copyLatestOutput() }
         petView.onQuit = { NSApp.terminate(nil) }
         panel.contentView = petView
         panel.orderFrontRegardless()
@@ -468,6 +505,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         addMenuItem("显示桌宠", action: #selector(showPet), to: menu)
         addMenuItem("测试完成动画", action: #selector(testCompletion), to: menu)
+        addMenuItem("复制最近产出", action: #selector(copyOutput), to: menu)
         menu.addItem(.separator())
         addMenuItem("连接 Codex…", action: #selector(connectCodex), to: menu)
         addMenuItem("恢复原 Codex 配置…", action: #selector(restoreCodex), to: menu)
@@ -482,9 +520,21 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(item)
     }
 
-    private func celebrate() {
+    private func celebrate(output: String = "") {
+        if !output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            latestOutput = output
+        }
         panel.orderFrontRegardless()
-        petView.celebrate()
+        petView.celebrate(output: output)
+    }
+
+    private func copyLatestOutput() {
+        guard !latestOutput.isEmpty else {
+            NSSound.beep()
+            return
+        }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(latestOutput, forType: .string)
     }
 
     private func showAlert(title: String, message: String, style: NSAlert.Style = .informational) {
@@ -497,6 +547,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func showPet() { panel.orderFrontRegardless() }
     @objc private func testCompletion() { celebrate() }
+    @objc private func copyOutput() { copyLatestOutput() }
     @objc private func quitApp() { NSApp.terminate(nil) }
 
     @objc private func connectCodex() {
@@ -508,7 +559,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         guard confirm.runModal() == .alertFirstButtonReturn else { return }
         do {
             let changed = try CodexIntegration.install(environment: environment)
-            let message = changed ? "连接完成。下一次 Codex 任务完成时，桌宠会弹出提示。" : "这个桌宠已经连接到 Codex。"
+            let message = changed
+                ? "连接完成。请完全退出并重新打开 ChatGPT/Codex；之后任务完成时，桌宠会显示具体产出摘要。"
+                : "这个桌宠已经连接到 Codex。若尚未生效，请完全退出并重新打开 ChatGPT/Codex。"
             showAlert(title: "Codex 已连接", message: message)
         } catch {
             showAlert(title: "无法连接 Codex", message: error.localizedDescription, style: .warning)

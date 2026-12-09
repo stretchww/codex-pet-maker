@@ -19,6 +19,8 @@ The release includes a `SHA256SUMS` file for integrity verification.
 - Choose a clear photo or soft pixel treatment.
 - Configure pet size and completion message.
 - Optionally connect the generated pet to Codex's `agent-turn-complete` event.
+- Show a cleaned multi-line summary of the completed task output.
+- Copy the full latest Codex output from the pet menu.
 - Preserve and chain an existing Codex `notify` command.
 - Restore the previous Codex configuration from the pet's menu.
 - Build for both Apple Silicon and Intel Macs.
